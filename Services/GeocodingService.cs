@@ -43,7 +43,7 @@ public class GeocodingService(HttpClient http)
         var first = results[0];
 
         var type = first.TryGetProperty("type", out var t) ? t.GetString() : "";
-        var validTypes = new[] { "city", "town", "village", "hamlet", "municipality" };
+        var validTypes = new[] { "city", "town", "village", "hamlet", "municipality", "administrative" };
         if (!validTypes.Contains(type)) return null;
 
         var importance = first.TryGetProperty("importance", out var imp) ? imp.GetDouble() : 0;
