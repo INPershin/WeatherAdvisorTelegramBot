@@ -1,34 +1,30 @@
 ﻿using Telegram.Bot;
-using Telegram.Bot.Types.Enums;
-using WeatherAdvisorBot.Models;
-
-namespace WeatherAdvisorBot.Services;
+using WeatherAdvisorBot.Services;
 
 public class NotificationService(
     ITelegramBotClient bot,
     WeatherService weather,
-    AiAdvisorService ai)
+    AiAdvisorService ai,
+    StorageService storage)
 {
-    private readonly Dictionary<long, (int Hour, double Lat, double Lon, string City)> _subscriptions = new();
-
     public void Subscribe(long chatId, int hour, double lat, double lon, string city)
     {
-        _subscriptions[chatId] = (hour, lat, lon, city);
+        storage.SetNotification(chatId, hour, lat, lon, city);
     }
 
     public void Unsubscribe(long chatId)
     {
-        _subscriptions.Remove(chatId);
+        storage.RemoveNotification(chatId);
     }
 
-    public bool IsSubscribed(long chatId) => _subscriptions.ContainsKey(chatId);
+    public bool IsSubscribed(long chatId) => storage.GetNotification(chatId) is not null;
 
     public async Task StartAsync(CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
             var now = DateTime.Now;
-            foreach (var (chatId, sub) in _subscriptions)
+            foreach (var (chatId, sub) in storage.GetAllNotifications())
             {
                 if (now.Hour == sub.Hour && now.Minute == 0)
                 {
@@ -37,19 +33,21 @@ public class NotificationService(
                         var weatherData = await weather.GetWeatherAsync(sub.Lat, sub.Lon);
                         if (weatherData is null) continue;
 
-                        var advice = await ai.GetAdviceAsync(weatherData, sub.City);
+                        var wardrobe = storage.GetWardrobe(chatId);
+                        var advice = await ai.GetAdviceAsync(weatherData, sub.City, wardrobe);
                         var precipitation = weatherData.IsSnowing ? "❄️ снег"
                                           : weatherData.IsRaining ? "🌧 дождь"
-                                          : "нет";
+                                          : "✅ нет";
 
                         var card = $"""
                             🔔 Cводка для {sub.City}
 
                             🌡 Температура: {weatherData.Temperature:F1}°C
-                            💨 Ветер: {weatherData.WindSpeed:F0} км/ч
+                            💨 Ветер: {weatherData.WindSpeed:F0} м/с
                             💧 Влажность: {weatherData.Humidity:F0}%
                             🌂 Осадки: {precipitation}
-                            ☁️ Описание погоды: {weatherData.Description}
+                            🔵 Давление: {weatherData.Pressure} мм рт. ст.
+                            ☁️ Описание: {weatherData.Description}
 
                             Как одеться:
                             {advice}
@@ -63,6 +61,7 @@ public class NotificationService(
                     }
                 }
             }
+
             var delay = 60 - DateTime.Now.Second;
             await Task.Delay(TimeSpan.FromSeconds(delay), ct);
         }

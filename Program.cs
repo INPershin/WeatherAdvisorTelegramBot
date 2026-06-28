@@ -12,15 +12,27 @@ var tgToken = Environment.GetEnvironmentVariable("TG_TOKEN")
 var openRouterKey = Environment.GetEnvironmentVariable("OPENROUTER_API_KEY")
     ?? throw new Exception("Укажите OPENROUTER_API_KEY");
 
+var yandexKey = Environment.GetEnvironmentVariable("YANDEX_WEATHER_KEY")
+    ?? throw new Exception("Укажите YANDEX_WEATHER_KEY");
+
 var bot = new TelegramBotClient(tgToken);
+
+await bot.SetMyCommands(new[]
+{
+    new BotCommand { Command = "start", Description = "Запустить бота" },
+    new BotCommand { Command = "wardrobe", Description = "Указать свой гардероб" },
+    new BotCommand { Command = "mywardrobe", Description = "Посмотреть текущий гардероб" },
+    new BotCommand { Command = "notify", Description = "Настроить уведомления" },
+    new BotCommand { Command = "stopnotify", Description = "Отключить уведомления" },
+});
 var http = new HttpClient();
 var geo = new GeocodingService(http);
-var weather = new WeatherService(http);
+var weather = new WeatherService(http, yandexKey);
 var ai = new AiAdvisorService(http, openRouterKey);
-var notifications = new NotificationService(bot, weather, ai);
-
+var storage = new StorageService();
+var notifications = new NotificationService(bot, weather, ai, storage);
 var _lastLocation = new Dictionary<long, (double Lat, double Lon, string City)>();
-
+var _awaitingWardrobe = new HashSet<long>();
 var cts = new CancellationTokenSource();
 _ = notifications.StartAsync(cts.Token);
 
@@ -69,6 +81,43 @@ async Task HandleUpdateAsync(ITelegramBotClient botClient, Update update, Cancel
             "👋 Привет! Я погодный советник на базе ИИ.\n\nВведи название города или нажми кнопку ниже.",
             replyMarkup: keyboard,
             cancellationToken: ct);
+        return;
+    }
+
+    if (text == "/wardrobe")
+    {
+        _awaitingWardrobe.Add(id);
+        await botClient.SendMessage(id,
+            "👔 Перечисли вещи из своего гардероба через запятую.\n\nНапример: куртка, свитер, зонт, кроссовки, шапка, перчатки",
+            cancellationToken: ct);
+        return;
+    }
+
+    if (_awaitingWardrobe.Contains(id))
+    {
+        storage.SetWardrobe(id, text);
+        _awaitingWardrobe.Remove(id);
+        await botClient.SendMessage(id,
+            $"✅ Гардероб сохранён! Теперь буду советовать только из твоих вещей.\n\n👗 Твои вещи: {text}",
+            cancellationToken: ct);
+        return;
+    }
+
+    if (text == "/mywardrobe")
+    {
+        var current = storage.GetWardrobe(id);
+        if (current is not null)
+        {
+            await botClient.SendMessage(id,
+                $"👔 Твой текущий гардероб:\n{current}\n\nЧтобы обновить — напиши /wardrobe",
+                cancellationToken: ct);
+        }
+        else
+        {
+            await botClient.SendMessage(id,
+                "👔 Гардероб не задан. Напиши /wardrobe чтобы указать вещи.",
+                cancellationToken: ct);
+        }
         return;
     }
 
@@ -128,7 +177,8 @@ async Task HandleUpdateAsync(ITelegramBotClient botClient, Update update, Cancel
 async Task SendWeatherCard(ITelegramBotClient botClient, long chatId,
     WeatherAdvisorBot.Models.WeatherData w, string cityName, CancellationToken ct)
 {
-    var advice = await ai.GetAdviceAsync(w, cityName);
+    var wardrobe = storage.GetWardrobe(chatId);
+    var advice = await ai.GetAdviceAsync(w, cityName, wardrobe);
     var precipitation = w.IsSnowing ? "❄️ снег"
                       : w.IsRaining ? "🌧 дождь"
                       : "нет";
@@ -137,10 +187,11 @@ async Task SendWeatherCard(ITelegramBotClient botClient, long chatId,
         📍 {cityName}
 
         🌡 Температура: {w.Temperature:F1}°C
-        💨 Ветер: {w.WindSpeed:F0} км/ч
+        💨 Ветер: {w.WindSpeed:F0} м/с
         💧 Влажность: {w.Humidity:F0}%
         🌂 Осадки: {precipitation}
-        ☁️ Описание погоды: {w.Description}
+        🔵 Давление: {w.Pressure} мм рт. ст.
+        ☁️ Описание: {w.Description}
 
         Как одеться:
         {advice}

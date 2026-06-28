@@ -1,8 +1,4 @@
-﻿using System;
-using System.Collections.Generic;
-using System.Text;
-
-namespace WeatherAdvisorBot.Models;
+﻿namespace WeatherAdvisorBot.Models;
 
 public class WeatherData
 {
@@ -12,4 +8,5 @@ public class WeatherData
     public bool IsSnowing { get; set; }
     public string Description { get; set; } = "";
     public double Humidity { get; set; }
+    public int Pressure { get; set; }
 }
